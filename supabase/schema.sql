@@ -38,6 +38,11 @@ create table if not exists completions (
 );
 create index if not exists completions_task_idx on completions (task_id, done_at desc);
 
+-- Newer Supabase projects don't grant table access automatically.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+
 -- Only signed-in household accounts can read or write.
 -- (Turn OFF "Allow new users to sign up" so the only accounts are the ones you create.)
 alter table members enable row level security;
