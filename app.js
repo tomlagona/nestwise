@@ -122,6 +122,7 @@ function demoBackend() {
     async load() { return JSON.parse(JSON.stringify(data)); },
     async put(t, row) { const a = data[t]; const i = a.findIndex(x => x.id === row.id); if (i >= 0) a[i] = row; else a.push(row); save(); },
     async putMany(t, rows) { for (const r of rows) await this.put(t, r); },
+    async patch(t, id, f) { const x = data[t].find(r => r.id === id); if (x) Object.assign(x, f); save(); },
     async del(t, id) {
       data[t] = data[t].filter(x => x.id !== id);
       if (t === 'areas') { const ids = data.tasks.filter(x => x.area_id === id).map(x => x.id); data.tasks = data.tasks.filter(x => x.area_id !== id); data.completions = data.completions.filter(c => !ids.includes(c.task_id)); }
@@ -154,6 +155,7 @@ function cloudBackend(url, key) {
     },
     async put(t, row) { const { error } = await sb.from(t).upsert(row); if (error) throw error; },
     async putMany(t, rows) { const { error } = await sb.from(t).upsert(rows); if (error) throw error; },
+    async patch(t, id, f) { const { error } = await sb.from(t).update(f).eq('id', id); if (error) throw error; },
     async del(t, id) { const { error } = await sb.from(t).delete().eq('id', id); if (error) throw error; },
     subscribe(fn) {
       sb.channel('nestwise').on('postgres_changes', { event: '*', schema: 'public' }, fn).subscribe(s => { syncState = s === 'SUBSCRIBED' ? 'live' : syncState; paintSync(); });
@@ -205,6 +207,11 @@ async function save(t, changes) {
   index(); render();
   try { await B.put(t, row); } catch (e) { toast('Could not save: ' + (e.message || e)); refresh(); }
   return row;
+}
+async function patchRow(t, id, f) {
+  const cur = D[t].find(r => r.id === id); if (cur) Object.assign(cur, f);
+  index(); render();
+  try { await B.patch(t, id, f); } catch (e) { toast('Could not save: ' + (e.message || e)); refresh(); throw e; }
 }
 async function remove(t, id) {
   D[t] = D[t].filter(r => r.id !== id);
@@ -597,6 +604,13 @@ function openSettings() {
     <label class="f"><span>Your name</span><input type="text" id="g-name" maxlength="30" value="${esc(meM?.name || '')}"></label>
     ${B.mode === 'demo' ? `<label class="f"><span>In demo mode, act as</span><select id="g-me">${D.members.map(m => `<option value="${esc(m.id)}" ${m.id === me ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : ''}
     <div class="acts"><button class="btn pri full" id="g-save">Save name</button></div>
+    <div class="big">Daily reminder</div>
+    ${B.mode === 'demo' ? '<p class="sub">Reminders work once your shared database is connected.</p>' : `
+    <p class="sub">Your own setting. Each person picks theirs on their phone.</p>
+    <div class="radios">${[['off', 'Off'], ['all', 'Everything due today'], ['mine', 'Only chores assigned to me']].map(([v, l]) => `<label class="rad"><input type="radio" name="nmode" value="${v}" ${(meM?.notify_mode || 'off') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
+    <label class="f"><span>Time</span><input type="time" id="n-time" value="${esc(meM?.notify_time || '08:00')}"></label>
+    <div class="acts"><button class="btn pri full" id="n-save">Save reminder</button><button class="btn sm full" id="n-test">Send a test notification</button></div>
+    <p class="note" id="n-status" role="status"></p>`}
     <div class="big">Household</div>
     <ul class="log">${D.members.map(m => `<li><span class="dot" style="background:${mColor(m.id)}"></span><span class="w"><b>${esc(m.name)}</b></span></li>`).join('')}</ul>
     ${B.mode === 'demo' ? `
@@ -614,7 +628,21 @@ function openSettings() {
     const n = sheet.querySelector('#g-name').value.trim(); if (!n) return;
     const target = B.mode === 'demo' ? (sheet.querySelector('#g-me')?.value || me) : me;
     if (B.mode === 'demo' && target !== me) { me = target; ls.set('nw-demo-me', me); }
-    await save('members', { id: me, name: n }); close();
+    await patchRow('members', me, { name: n }); close();
+  });
+  const nst = msg => { const el = sheet.querySelector('#n-status'); if (el) el.textContent = msg; };
+  sheet.querySelector('#n-save')?.addEventListener('click', async () => {
+    const mode = sheet.querySelector('input[name=nmode]:checked')?.value || 'off';
+    const time = sheet.querySelector('#n-time').value || '08:00';
+    if (mode !== 'off') { nst('Setting up this phone…'); const r = await ensurePush(true); if (r !== 'ok') return nst(r); }
+    try { await patchRow('members', me, { notify_mode: mode, notify_time: time, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); } catch { return; }
+    close(); toast(mode === 'off' ? 'Reminders off' : `Reminder set for ${fmtTime(time)}`);
+  });
+  sheet.querySelector('#n-test')?.addEventListener('click', async () => {
+    nst('Sending…');
+    const r = await ensurePush(true); if (r !== 'ok') return nst(r);
+    const { data, error } = await B.sb.functions.invoke('notify', { body: { test: true } });
+    nst(error ? 'Test failed: ' + (error.message || error) + '. Is the notify function deployed?' : data?.sent ? 'Sent. It should pop up in a few seconds.' : 'The server found no phone to send to. Try Save reminder first.');
   });
   sheet.querySelector('#g-me')?.addEventListener('change', e => { me = e.target.value; ls.set('nw-demo-me', me); sheet.querySelector('#g-name').value = mName(me); render(); });
   sheet.querySelector('#g-connect')?.addEventListener('click', () => {
@@ -626,6 +654,26 @@ function openSettings() {
   sheet.querySelector('#g-clear')?.addEventListener('click', () => { B.clear(); close(); refresh(); });
   sheet.querySelector('#g-out')?.addEventListener('click', async () => { await B.sb.auth.signOut(); location.reload(); });
   sheet.querySelector('#g-disc')?.addEventListener('click', () => { ls.del('nw-conn'); location.reload(); });
+}
+
+/* ---------- push notifications ---------- */
+const fmtTime = hm => { const [h, m] = hm.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+const b64u = s => { const r = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+async function ensurePush(ask) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return "This browser can't show notifications. Open Nestwise from its home-screen icon.";
+  if (!CFG.vapidPublicKey || B.mode !== 'cloud') return 'Notifications are not set up.';
+  let perm = Notification.permission;
+  if (perm === 'default' && ask) perm = await Notification.requestPermission();
+  if (perm !== 'granted') return perm === 'denied' ? 'Notifications are blocked. Long-press the Nestwise icon → App info → Notifications, allow them, then try again.' : 'Notifications were not allowed.';
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('the app is still installing, try again in a moment')), 10000))]);
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(CFG.vapidPublicKey) });
+    const j = sub.toJSON();
+    const { error } = await B.sb.from('push_subs').upsert({ endpoint: j.endpoint, member_id: me, p256dh: j.keys.p256dh, auth: j.keys.auth });
+    if (error) throw error;
+    return 'ok';
+  } catch (e) { return 'Could not set up notifications: ' + (e.message || e); }
 }
 
 /* ---------- timer ---------- */
@@ -751,6 +799,12 @@ async function boot() {
     catch (e) { syncState = 'offline'; if (!cached) { app.innerHTML = `<div class="center"><div class="authbox"><h1>Can't reach the database</h1><p class="err">${esc(e.message || e)}</p><button class="btn pri" onclick="location.reload()">Try again</button></div></div>`; return; } }
     if (!member(me)) return nameView(me);
     B.subscribe(refreshSoon);
+    const mm = member(me);
+    if (mm.notify_mode && mm.notify_mode !== 'off' && 'Notification' in window && Notification.permission === 'granted') {
+      ensurePush(false);
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (mm.tz !== tz) B.patch('members', me, { tz }).catch(() => {});
+    }
   } else {
     if (!B || B.mode !== 'demo') B = demoBackend();
     D = await B.load(); index();
@@ -760,6 +814,6 @@ async function boot() {
   render();
 }
 boot();
-if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => {}); }
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) { navigator.serviceWorker.register('sw.js').catch(() => {}); }
 setInterval(() => { if (!document.hidden && B && me && !sheet.open) render(); }, 5 * 60 * 1000); // keep due labels fresh
 }
