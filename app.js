@@ -233,6 +233,7 @@ function status(t, now = new Date()) {
   const sn = t.snooze_until ? parseYmd(t.snooze_until) : null;
   if (sn && sn > sod(now)) return { kind: 'snoozed', until: sn, last };
   let due = addInt(lastAt, t.every, t.unit);
+  if (t.due_on) due = parseYmd(t.due_on); // a due date set by hand wins until the chore is next logged
   if (s.start && s.start > due) due = s.start;
   if (sn && sn > due) due = sn;
   const start = addInt(due, t.every, t.unit, -1);
@@ -472,8 +473,10 @@ async function logDone(id, extra = {}) {
   const c = { id: uid(), task_id: id, member_id: me, done_at: new Date().toISOString(), minutes: t.est_min ?? null, timed: false, skipped: false, ...extra };
   // finishing a chore clears an expired snooze
   if (t.snooze_until && parseYmd(t.snooze_until) <= sod(new Date())) save('tasks', { id, snooze_until: null });
+  const hadDue = t.due_on || null;
+  if (hadDue) save('tasks', { id, due_on: null });
   await save('completions', c);
-  toast(c.skipped ? `Skipped ${t.name}` : `${t.name} done${c.minutes ? ' · ' + fmtMin(c.minutes) : ''}`, () => remove('completions', c.id));
+  toast(c.skipped ? `Skipped ${t.name}` : `${t.name} done${c.minutes ? ' · ' + fmtMin(c.minutes) : ''}`, () => { remove('completions', c.id); if (hadDue) save('tasks', { id, due_on: hadDue }); });
 }
 
 function openSnooze(id) {
@@ -494,6 +497,8 @@ function openSnooze(id) {
 
 function openEdit(id, areaId) {
   const t = id ? task(id) : { id: null, name: '', area_id: areaId || (areaFilter !== 'all' ? areaFilter : D.areas[0]?.id), every: 1, unit: 'week', months: null, est_min: null, assignee: null, notes: '' };
+  const st0 = id ? status(t) : null;
+  const dueVal = st0 && st0.kind === 'active' ? ymd(st0.due) : '';
   let months = new Set(t.months && t.months.length ? t.months : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   open(`${head(id ? 'Edit chore' : 'New chore')}
     <form id="f-task">
@@ -511,7 +516,7 @@ function openEdit(id, areaId) {
         <label class="f"><span>Estimate (min)</span><input type="number" inputmode="numeric" id="t-est" min="0" max="1440" value="${esc(t.est_min ?? '')}" placeholder="—"></label>
         <label class="f"><span>Whose job</span><select id="t-who"><option value="">Anyone</option>${D.members.map(m => `<option value="${esc(m.id)}" ${m.id === t.assignee ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
       </div>
-      ${id ? '' : `<label class="f"><span>Last done (roughly)</span><input type="date" id="t-start" value="${ymd(new Date())}" max="${ymd(new Date())}"></label>`}
+      ${id ? `<label class="f"><span>Next due</span><span class="mrow" style="margin:0"><input type="date" id="t-due" value="${esc(dueVal)}" style="flex:1"><button type="button" class="btn sm" id="t-today">Today</button></span></label>` : `<label class="f"><span>Last done (roughly)</span><input type="date" id="t-start" value="${ymd(new Date())}" max="${ymd(new Date())}"></label>`}
       <label class="f"><span>Notes</span><textarea id="t-notes" maxlength="500" placeholder="Products, tips…">${esc(t.notes || '')}</textarea></label>
       <div class="acts"><button class="btn pri full" type="submit">Save</button>
       ${id ? '<button class="btn sm warn full" type="button" id="t-del">Delete chore</button>' : ''}</div>
@@ -527,6 +532,7 @@ function openEdit(id, areaId) {
   const sel = sheet.querySelector('#t-area'), na = sheet.querySelector('#t-newarea');
   if (!D.areas.length) sel.value = '__new';
   sel.addEventListener('change', () => { na.hidden = sel.value !== '__new'; if (!na.hidden) na.focus(); });
+  sheet.querySelector('#t-today')?.addEventListener('click', () => { sheet.querySelector('#t-due').value = ymd(new Date()); });
   let armed = false;
   sheet.querySelector('#t-del')?.addEventListener('click', e => {
     if (!armed) { armed = true; e.target.textContent = 'Tap again to delete chore and its history'; return; }
@@ -549,6 +555,7 @@ function openEdit(id, areaId) {
       est_min: v('#t-est') === '' ? null : Math.round(+v('#t-est')),
       assignee: v('#t-who') || null, notes: v('#t-notes').trim() || null
     };
+    if (id) { const nd = v('#t-due'); if (nd && nd !== dueVal) { row.due_on = nd; row.snooze_until = null; } }
     if (!id) Object.assign(row, { snooze_until: null, start_on: v('#t-start') || ymd(new Date()), created_at: new Date().toISOString() });
     close();
     await save('tasks', row);

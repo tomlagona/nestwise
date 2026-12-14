@@ -24,6 +24,7 @@ create table if not exists tasks (
   assignee uuid references members on delete set null,
   notes text,
   start_on date,
+  due_on date,                        -- due date set by hand; cleared when next done
   created_at timestamptz not null default now()
 );
 
