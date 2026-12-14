@@ -642,7 +642,9 @@ function openSettings() {
     nst('Sending…');
     const r = await ensurePush(true); if (r !== 'ok') return nst(r);
     const { data, error } = await B.sb.functions.invoke('notify', { body: { test: true } });
-    nst(error ? 'Test failed: ' + (error.message || error) + '. Is the notify function deployed?' : data?.sent ? 'Sent. It should pop up in a few seconds.' : 'The server found no phone to send to. Try Save reminder first.');
+    let why = error ? (error.message || String(error)) : '';
+    try { const body = await error?.context?.json(); if (body?.error) why = body.error; } catch {}
+    nst(error ? 'Test failed: ' + why : data?.sent ? 'Sent. It should pop up in a few seconds.' : 'The server found no phone to send to. Try Save reminder first.');
   });
   sheet.querySelector('#g-me')?.addEventListener('change', e => { me = e.target.value; ls.set('nw-demo-me', me); sheet.querySelector('#g-name').value = mName(me); render(); });
   sheet.querySelector('#g-connect')?.addEventListener('click', () => {

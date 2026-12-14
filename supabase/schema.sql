@@ -43,6 +43,9 @@ create index if not exists completions_task_idx on completions (task_id, done_at
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
 
 -- Only signed-in household accounts can read or write.
 -- (Turn OFF "Allow new users to sign up" so the only accounts are the ones you create.)
