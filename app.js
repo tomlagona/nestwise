@@ -321,11 +321,25 @@ function todoView() {
     <button class="chip" data-area="all" aria-pressed="${areaFilter === 'all'}">All rooms</button>
     ${D.areas.map(a => `<button class="chip" data-area="${esc(a.id)}" aria-pressed="${areaFilter === a.id}">${esc(a.name)}</button>`).join('')}
   </div>`;
+  const restHtml = rest.length ? `<details class="rest"><summary>Resting & snoozed · ${rest.length}</summary><ul class="tasks">${rest.map(x => taskRow(x.t, x.s)).join('')}</ul></details>` : '';
+  if (ls.get('nw-layout', 'urgency') === 'day') {
+    // calendar-style: one group per due day; overdue chores sit under today
+    const groups = new Map();
+    for (const x of [...now_, ...soon]) { const k = Math.max(0, x.s.days); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+    const today = sod(new Date());
+    const html = [...groups.keys()].sort((a, b) => a - b).map(k => {
+      const d = addInt(today, k, 'day'), items = groups.get(k);
+      const name = k === 0 ? 'Today' : k === 1 ? 'Tomorrow' : k < 7 ? d.toLocaleDateString(undefined, { weekday: 'long' }) : d.toLocaleDateString(undefined, { weekday: 'short' });
+      const mins = items.reduce((n, x) => n + (x.t.est_min || 0), 0);
+      return `<h2 class="day"><b>${name}</b><span>${fmtDate(d)}</span><em>${plural(items.length, 'chore')}${mins ? ' · ' + fmtMinShort(mins) : ''}</em></h2><ul class="tasks">${items.map(x => taskRow(x.t, x.s)).join('')}</ul>`;
+    }).join('');
+    return banner + chips + (html || `<p class="muted">Nothing coming up. Enjoy the clean house.</p>`) + restHtml;
+  }
   return banner + chips +
     `<h2 class="sec">Needs doing <span>· ${now_.length}${nowMin ? ' · about ' + fmtMin(nowMin) : ''}</span></h2>` +
     (now_.length ? `<ul class="tasks">${now_.map(x => taskRow(x.t, x.s)).join('')}</ul>` : `<p class="muted">Nothing due. Enjoy the clean house.</p>`) +
     (soon.length ? `<h2 class="sec">Coming up <span>· ${soon.length}</span></h2><ul class="tasks">${soon.map(x => taskRow(x.t, x.s)).join('')}</ul>` : '') +
-    (rest.length ? `<details class="rest"><summary>Resting & snoozed · ${rest.length}</summary><ul class="tasks">${rest.map(x => taskRow(x.t, x.s)).join('')}</ul></details>` : '');
+    restHtml;
 }
 function emptyState() {
   return `<div class="empty">
@@ -613,6 +627,7 @@ function openSettings() {
     <div class="acts"><button class="btn pri full" id="n-save">Save reminder</button><button class="btn sm full" id="n-test">Send a test notification</button></div>
     <p class="note" id="n-status" role="status"></p>`}
     <div class="big">On this phone</div>
+    <div class="radios"><span class="sub">To do list</span>${[['urgency', 'By urgency (needs doing, then coming up)'], ['day', 'By day, like a calendar']].map(([v, l]) => `<label class="rad"><input type="radio" name="glayout" value="${v}" ${ls.get('nw-layout', 'urgency') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
     <label class="rad" style="margin-top:10px"><input type="checkbox" id="g-buzz" ${ls.get('nw-buzz', true) ? 'checked' : ''}>Vibrate when I complete a chore</label>
     <div class="big">Household</div>
     <ul class="log">${D.members.map(m => `<li><span class="dot" style="background:${mColor(m.id)}"></span><span class="w"><b>${esc(m.name)}</b></span></li>`).join('')}</ul>
@@ -633,6 +648,7 @@ function openSettings() {
     if (B.mode === 'demo' && target !== me) { me = target; ls.set('nw-demo-me', me); }
     await patchRow('members', me, { name: n }); close();
   });
+  sheet.querySelectorAll('input[name=glayout]').forEach(x => x.addEventListener('change', () => { ls.set('nw-layout', x.value); render(); }));
   sheet.querySelector('#g-buzz').addEventListener('change', e => { ls.set('nw-buzz', e.target.checked); if (e.target.checked) { try { navigator.vibrate?.(35); } catch {} } });
   const nst = msg => { const el = sheet.querySelector('#n-status'); if (el) el.textContent = msg; };
   sheet.querySelector('#n-save')?.addEventListener('click', async () => {
