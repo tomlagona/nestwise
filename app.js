@@ -267,6 +267,7 @@ function render() {
   if (!B) return;
   if (!me) return;
   const wk = weekStats(0);
+  document.body.classList.toggle('compact', ls.get('nw-size', 'standard') === 'compact');
   app.innerHTML = `
   <header>
     <div class="hrow">${LOGO}<h1>Nestwise</h1>
@@ -628,6 +629,7 @@ function openSettings() {
     <p class="note" id="n-status" role="status"></p>`}
     <div class="big">On this phone</div>
     <div class="radios"><span class="sub">To do list</span>${[['urgency', 'By urgency (needs doing, then coming up)'], ['day', 'By day, like a calendar']].map(([v, l]) => `<label class="rad"><input type="radio" name="glayout" value="${v}" ${ls.get('nw-layout', 'urgency') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
+    <div class="radios"><span class="sub">Chore cards</span>${[['standard', 'Standard'], ['compact', 'Compact']].map(([v, l]) => `<label class="rad"><input type="radio" name="gsize" value="${v}" ${ls.get('nw-size', 'standard') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
     <label class="rad" style="margin-top:10px"><input type="checkbox" id="g-buzz" ${ls.get('nw-buzz', true) ? 'checked' : ''}>Vibrate when I complete a chore</label>
     <div class="big">Household</div>
     <ul class="log">${D.members.map(m => `<li><span class="dot" style="background:${mColor(m.id)}"></span><span class="w"><b>${esc(m.name)}</b></span></li>`).join('')}</ul>
@@ -648,6 +650,7 @@ function openSettings() {
     if (B.mode === 'demo' && target !== me) { me = target; ls.set('nw-demo-me', me); }
     await patchRow('members', me, { name: n }); close();
   });
+  sheet.querySelectorAll('input[name=gsize]').forEach(x => x.addEventListener('change', () => { ls.set('nw-size', x.value); render(); }));
   sheet.querySelectorAll('input[name=glayout]').forEach(x => x.addEventListener('change', () => { ls.set('nw-layout', x.value); render(); }));
   sheet.querySelector('#g-buzz').addEventListener('change', e => { ls.set('nw-buzz', e.target.checked); if (e.target.checked) { try { navigator.vibrate?.(35); } catch {} } });
   const nst = msg => { const el = sheet.querySelector('#n-status'); if (el) el.textContent = msg; };

@@ -72,6 +72,19 @@ ul.tasks{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .check span{width:44px;height:44px;border-radius:50%;border:2.5px solid currentColor;display:grid;place-items:center}
 .check svg{width:22px;height:22px}
 .check:active span{background:var(--deep);color:var(--bg)}
+/* compact cards */
+.compact ul.tasks{gap:5px}
+.compact .task{border-radius:12px}
+.compact .tmain{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 2px 8px 12px;align-items:baseline}
+.compact .tname{font-size:15px;grid-column:1;grid-row:1}
+.compact .duet{font-size:13px;grid-column:2;grid-row:1;text-align:right;white-space:nowrap}
+.compact .tmeta{font-size:13px;grid-column:1/-1;grid-row:2}
+.compact .bar{height:5px;margin-top:3px;grid-column:1/-1;grid-row:3}
+.compact .check{width:52px}
+.compact .check span{width:36px;height:36px;border-width:2px}
+.compact .check svg{width:18px;height:18px}
+.compact h2.day{font-size:17px;margin:16px 0 6px}
+.compact h2.sec{margin:16px 0 6px}
 details.rest{margin-top:22px}
 details.rest summary{font-weight:800;color:var(--mute);font-size:15px;cursor:pointer;padding:8px 0;min-height:44px}
 details.rest .task{opacity:.75}
