@@ -301,7 +301,7 @@ function taskRow(t, s) {
       ${barHtml(s)}
       <span class="duet ${s.kind === 'active' && s.days < 0 ? 'over' : ''}">${dueText(s)}</span>
     </button>
-    ${s.kind === 'active' ? `<button class="check" data-quick="${esc(t.id)}" aria-label="Mark ${esc(t.name)} done"><span>${I.check}</span></button>` : ''}
+    ${s.kind === 'active' ? `<button class="check" data-quick="${esc(t.id)}" aria-label="${esc(t.name)}: tap for options, double-tap to mark done"><span>${I.check}</span></button>` : ''}
   </li>`;
 }
 function todoView() {
@@ -477,6 +477,7 @@ function openDone(id, opts = {}) {
 }
 async function logDone(id, extra = {}) {
   const t = task(id);
+  if (!extra.skipped && ls.get('nw-buzz', true)) { try { navigator.vibrate?.(35); } catch {} }
   const c = { id: uid(), task_id: id, member_id: me, done_at: new Date().toISOString(), minutes: t.est_min ?? null, timed: false, skipped: false, ...extra };
   // finishing a chore clears an expired snooze
   if (t.snooze_until && parseYmd(t.snooze_until) <= sod(new Date())) save('tasks', { id, snooze_until: null });
@@ -611,6 +612,8 @@ function openSettings() {
     <label class="f"><span>Time</span><input type="time" id="n-time" value="${esc(meM?.notify_time || '08:00')}"></label>
     <div class="acts"><button class="btn pri full" id="n-save">Save reminder</button><button class="btn sm full" id="n-test">Send a test notification</button></div>
     <p class="note" id="n-status" role="status"></p>`}
+    <div class="big">On this phone</div>
+    <label class="rad" style="margin-top:10px"><input type="checkbox" id="g-buzz" ${ls.get('nw-buzz', true) ? 'checked' : ''}>Vibrate when I complete a chore</label>
     <div class="big">Household</div>
     <ul class="log">${D.members.map(m => `<li><span class="dot" style="background:${mColor(m.id)}"></span><span class="w"><b>${esc(m.name)}</b></span></li>`).join('')}</ul>
     ${B.mode === 'demo' ? `
@@ -630,6 +633,7 @@ function openSettings() {
     if (B.mode === 'demo' && target !== me) { me = target; ls.set('nw-demo-me', me); }
     await patchRow('members', me, { name: n }); close();
   });
+  sheet.querySelector('#g-buzz').addEventListener('change', e => { ls.set('nw-buzz', e.target.checked); if (e.target.checked) { try { navigator.vibrate?.(35); } catch {} } });
   const nst = msg => { const el = sheet.querySelector('#n-status'); if (el) el.textContent = msg; };
   sheet.querySelector('#n-save')?.addEventListener('click', async () => {
     const mode = sheet.querySelector('input[name=nmode]:checked')?.value || 'off';
@@ -719,13 +723,20 @@ function toast(msg, undo) {
 }
 
 /* ---------- events ---------- */
+let quickT = null, quickId = null;
 document.addEventListener('click', e => {
   const b = e.target.closest('button,[data-open]'); if (!b) return;
   const d = b.dataset;
   if ('close' in d) return close();
   if (d.tab) { tab = d.tab; ls.set('nw-tab', tab); weekOff = 0; render(); window.scrollTo(0, 0); return; }
   if (d.open) return openTask(d.open);
-  if (d.quick) return logDone(d.quick);
+  if (d.quick) { // single tap opens the chore; a quick second tap marks it done
+    if (quickT && quickId === d.quick) { clearTimeout(quickT); quickT = null; b.classList.remove('armed'); return logDone(d.quick); }
+    clearTimeout(quickT); document.querySelectorAll('.check.armed').forEach(x => x.classList.remove('armed'));
+    quickId = d.quick; b.classList.add('armed');
+    quickT = setTimeout(() => { quickT = null; b.classList.remove('armed'); openTask(quickId); }, 320);
+    return;
+  }
   if (d.done) { close(); return logDone(d.done); }
   if (d.donemore) return openDone(d.donemore);
   if (d.skip) { close(); return logDone(d.skip, { skipped: true, minutes: null }); }
