@@ -172,6 +172,8 @@ let tab = ls.get('nw-tab', 'todo');
 let areaFilter = ls.get('nw-area', 'all');
 let mineOnly = ls.get('nw-mine', false);
 let weekOff = 0;
+let roomOpen = null;        // room shown on its own screen (Rooms tab, tile layout)
+let folded = new Set(ls.get('nw-fold', [])); // room ids collapsed in the Rooms tab (this phone)
 let syncState = '';
 let timer = ls.get('nw-timer', null); // {taskId,start,acc,running}
 let tick = null;
@@ -291,8 +293,8 @@ function paintSync() {
   el.textContent = B.mode === 'demo' ? 'Demo · this phone only' : syncState === 'live' ? 'Synced' : syncState === 'offline' ? 'Offline — showing saved copy' : 'Syncing…';
 }
 
-function taskRow(t, s) {
-  const a = area(t.area_id);
+function taskRow(t, s, inRoom) {
+  const a = inRoom ? null : area(t.area_id);
   const who = t.assignee ? `<span class="dot" style="background:${mColor(t.assignee)}"></span>${esc(mName(t.assignee))}` : '';
   const bits = [a ? esc(a.name) : '', t.est_min ? `${t.est_min} min` : '', who].filter(Boolean).join(' · ');
   return `<li class="task">
@@ -352,13 +354,59 @@ function emptyState() {
 }
 function roomsView() {
   if (!D.areas.length) return emptyState();
+  if (ls.get('nw-rooms', 'grid') === 'list') return roomsList();
+  if (roomOpen && !area(roomOpen)) roomOpen = null;
+  return roomOpen ? roomScreen(area(roomOpen)) : roomsGrid();
+}
+function roomStats(a, now) {
+  const all = D.tasks.filter(t => t.area_id === a.id).map(t => ({ t, s: status(t, now) }));
+  const act = all.filter(x => x.s.kind === 'active');
+  const due = act.filter(x => x.s.days <= 0);
+  const p = act.length ? act.reduce((n, x) => n + Math.min(1, x.s.p), 0) / act.length : 0;
+  return { all, act, due, p, over: act.some(x => x.s.days < 0) };
+}
+function roomsGrid() {
   const now = new Date();
-  return D.areas.map((a, i) => {
+  return `<div class="rgrid">${D.areas.map((a, i) => {
+    const r = roomStats(a, now);
+    const cls = r.over ? 'over' : r.due.length ? 'due' : '';
+    return `<button class="rtile" data-room="${esc(a.id)}" style="--tc:var(--t${i % 6})">
+      <span class="rt-name">${esc(a.name)}</span>
+      <span class="bar ${cls}"><i style="width:${Math.round(r.p * 100)}%"></i></span>
+      <span class="rt-sum">${plural(r.all.length, 'chore')} · ${r.due.length ? `<b>${r.due.length} due</b>` : 'all caught up'}</span>
+    </button>`;
+  }).join('')}<button class="rtile add" id="b-newarea">${I.plus}<span>Add a room</span></button></div>`;
+}
+function roomScreen(a) {
+  const r = roomStats(a, new Date());
+  const act = r.act.sort((x, y) => x.s.days - y.s.days || y.s.p - x.s.p);
+  const rest = r.all.filter(x => x.s.kind !== 'active').sort((x, y) => x.s.until - y.s.until);
+  const mins = r.due.reduce((n, x) => n + (x.t.est_min || 0), 0);
+  return `<div class="rhead">
+      <button class="ibtn" data-roomback aria-label="Back to all rooms">${I.left}</button>
+      <h2>${esc(a.name)}</h2>
+      <button class="ibtn" data-editarea="${esc(a.id)}" aria-label="Edit ${esc(a.name)}">${I.edit}</button>
+    </div>
+    <p class="rsub">${plural(r.all.length, 'chore')} · ${r.due.length ? `${r.due.length} due${mins ? ' · about ' + fmtMin(mins) : ''}` : 'all caught up'}
+      <button class="link" data-addto="${esc(a.id)}">+ Chore</button></p>
+    ${act.length ? `<ul class="tasks">${act.map(x => taskRow(x.t, x.s, true)).join('')}</ul>` : r.all.length ? '' : '<p class="muted">No chores in this room yet.</p>'}
+    ${rest.length ? `<details class="rest"><summary>Resting & snoozed · ${rest.length}</summary><ul class="tasks">${rest.map(x => taskRow(x.t, x.s, true)).join('')}</ul></details>` : ''}`;
+}
+function enterRoom(id) { roomOpen = id; history.pushState({ room: id }, ''); render(); window.scrollTo(0, 0); }
+function leaveRoom() { if (!roomOpen) return; roomOpen = null; if (history.state?.room) history.back(); }
+window.addEventListener('popstate', () => { if (roomOpen) { roomOpen = null; render(); } });
+function roomsList() {
+  const now = new Date();
+  const allFolded = D.areas.every(a => folded.has(a.id));
+  return `<div class="foldall"><button class="link" data-foldall="${allFolded ? 'open' : 'shut'}">${allFolded ? 'Expand all' : 'Collapse all'}</button></div>` + D.areas.map((a, i) => {
     const ts = D.tasks.filter(t => t.area_id === a.id).map(t => ({ t, s: status(t, now) })).sort((x, y) => (x.s.kind === 'active' ? x.s.days : 1e6 + x.s.until / DAY) - (y.s.kind === 'active' ? y.s.days : 1e6 + y.s.until / DAY));
-    return `<section class="room"><header><h3>${esc(a.name)}</h3>
-      <button class="link" data-addto="${esc(a.id)}">+ Chore</button>
+    const shut = folded.has(a.id);
+    const due = ts.filter(({ s }) => s.kind === 'active' && s.days <= 0).length;
+    const sum = shut ? `<span class="fsum">${plural(ts.length, 'chore')}${due ? ` · <b>${due} due</b>` : ''}</span>` : '';
+    return `<section class="room${shut ? ' folded' : ''}"><header><h3><button class="fold" data-fold="${esc(a.id)}" aria-expanded="${!shut}">${I.right}<span>${esc(a.name)}</span>${sum}</button></h3>
+      ${shut ? '' : `<button class="link" data-addto="${esc(a.id)}">+ Chore</button>`}
       <button class="ibtn" style="background:var(--chip)" data-editarea="${esc(a.id)}" aria-label="Edit ${esc(a.name)}">${I.edit}</button></header>
-      <ul>${ts.map(({ t, s }) => `<li><button data-open="${esc(t.id)}"><span><b>${esc(t.name)}</b></span>${barHtml(s)}<span class="sub">${esc(everyText(t))}${t.est_min ? ' · ' + t.est_min + ' min' : ''} · ${dueText(s)}</span></button></li>`).join('') || '<li class="sub" style="padding:8px">No chores yet.</li>'}</ul></section>`;
+      ${shut ? '' : `<ul>${ts.map(({ t, s }) => `<li><button data-open="${esc(t.id)}"><span><b>${esc(t.name)}</b></span>${barHtml(s)}<span class="sub">${esc(everyText(t))}${t.est_min ? ' · ' + t.est_min + ' min' : ''} · ${dueText(s)}</span></button></li>`).join('') || '<li class="sub" style="padding:8px">No chores yet.</li>'}</ul>`}</section>`;
   }).join('') + `<button class="btn" id="b-newarea" style="width:100%">${I.plus} Add a room</button>`;
 }
 
@@ -629,6 +677,7 @@ function openSettings() {
     <p class="note" id="n-status" role="status"></p>`}
     <div class="big">On this phone</div>
     <div class="radios"><span class="sub">To do list</span>${[['urgency', 'By urgency (needs doing, then coming up)'], ['day', 'By day, like a calendar']].map(([v, l]) => `<label class="rad"><input type="radio" name="glayout" value="${v}" ${ls.get('nw-layout', 'urgency') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
+    <div class="radios"><span class="sub">Rooms tab</span>${[['grid', 'Room tiles (tap a room to open it)'], ['list', 'One long list (tap a heading to collapse it)']].map(([v, l]) => `<label class="rad"><input type="radio" name="grooms" value="${v}" ${ls.get('nw-rooms', 'grid') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
     <div class="radios"><span class="sub">Chore cards</span>${[['standard', 'Standard'], ['compact', 'Compact']].map(([v, l]) => `<label class="rad"><input type="radio" name="gsize" value="${v}" ${ls.get('nw-size', 'standard') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
     <label class="rad" style="margin-top:10px"><input type="checkbox" id="g-buzz" ${ls.get('nw-buzz', true) ? 'checked' : ''}>Vibrate when I complete a chore</label>
     <div class="big">Household</div>
@@ -650,6 +699,7 @@ function openSettings() {
     if (B.mode === 'demo' && target !== me) { me = target; ls.set('nw-demo-me', me); }
     await patchRow('members', me, { name: n }); close();
   });
+  sheet.querySelectorAll('input[name=grooms]').forEach(x => x.addEventListener('change', () => { ls.set('nw-rooms', x.value); leaveRoom(); render(); }));
   sheet.querySelectorAll('input[name=gsize]').forEach(x => x.addEventListener('change', () => { ls.set('nw-size', x.value); render(); }));
   sheet.querySelectorAll('input[name=glayout]').forEach(x => x.addEventListener('change', () => { ls.set('nw-layout', x.value); render(); }));
   sheet.querySelector('#g-buzz').addEventListener('change', e => { ls.set('nw-buzz', e.target.checked); if (e.target.checked) { try { navigator.vibrate?.(35); } catch {} } });
@@ -747,7 +797,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button,[data-open]'); if (!b) return;
   const d = b.dataset;
   if ('close' in d) return close();
-  if (d.tab) { tab = d.tab; ls.set('nw-tab', tab); weekOff = 0; render(); window.scrollTo(0, 0); return; }
+  if (d.tab) { leaveRoom(); tab = d.tab; ls.set('nw-tab', tab); weekOff = 0; render(); window.scrollTo(0, 0); return; }
   if (d.open) return openTask(d.open);
   if (d.quick) { // single tap opens the chore; a quick second tap marks it done
     if (quickT && quickId === d.quick) { clearTimeout(quickT); quickT = null; b.classList.remove('armed'); return logDone(d.quick); }
@@ -769,10 +819,14 @@ document.addEventListener('click', e => {
   if ('mine' in d) { mineOnly = !mineOnly; ls.set('nw-mine', mineOnly); return render(); }
   if (d.wk) { weekOff = Math.min(0, weekOff + +d.wk); return render(); }
   if (d.week !== undefined && b.classList.contains('col')) { weekOff = +d.week; return render(); }
+  if (d.room) return enterRoom(d.room);
+  if ('roomback' in d) { leaveRoom(); render(); return window.scrollTo(0, 0); }
+  if (d.fold) { folded.has(d.fold) ? folded.delete(d.fold) : folded.add(d.fold); ls.set('nw-fold', [...folded]); return render(); }
+  if (d.foldall) { folded = new Set(d.foldall === 'shut' ? D.areas.map(a => a.id) : []); ls.set('nw-fold', [...folded]); return render(); }
   if (d.addto) return openEdit(null, d.addto);
   if (d.editarea) return openArea(d.editarea);
   switch (b.id) {
-    case 'b-add': return D.areas.length ? openEdit(null) : openArea(null);
+    case 'b-add': return D.areas.length ? openEdit(null, tab === 'rooms' ? roomOpen : undefined) : openArea(null);
     case 'b-settings': case 'b-connect': return openSettings();
     case 'b-newarea': return openArea(null);
     case 'b-newtask': return D.areas.length ? openEdit(null) : openArea(null);
