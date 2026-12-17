@@ -424,21 +424,24 @@ function statsView() {
   const title = weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : `Week of ${fmtDate(w.s)}`;
   const end = new Date(w.e - DAY);
   const diff = w.minutes - prev.minutes;
+  const byMin = ls.get('nw-metric', 'count') === 'min'; // report measures chores (default) or minutes
+  const val = x => byMin ? x.min : x.n, lab = v => byMin ? fmtMinShort(v) : String(v);
   const people = D.members.map(m => { const l = w.list.filter(c => c.member_id === m.id); return { m, n: l.length, min: l.reduce((a, c) => a + (c.minutes || 0), 0) }; });
-  const maxP = Math.max(1, ...people.map(p => p.min));
-  const rooms = D.areas.map(a => { const ids = new Set(D.tasks.filter(t => t.area_id === a.id).map(t => t.id)); const l = w.list.filter(c => ids.has(c.task_id)); return { a, n: l.length, min: l.reduce((x, c) => x + (c.minutes || 0), 0) }; }).filter(r => r.n).sort((x, y) => y.min - x.min);
-  const maxR = Math.max(1, ...rooms.map(r => r.min));
+  const maxP = Math.max(1, ...people.map(val));
+  const rooms = D.areas.map(a => { const ids = new Set(D.tasks.filter(t => t.area_id === a.id).map(t => t.id)); const l = w.list.filter(c => ids.has(c.task_id)); return { a, n: l.length, min: l.reduce((x, c) => x + (c.minutes || 0), 0) }; }).filter(r => r.n).sort((x, y) => val(y) - val(x) || y.n - x.n);
+  const maxR = Math.max(1, ...rooms.map(val));
   // 8 weeks ending at selected week (or current)
   const weeks = []; for (let i = 7; i >= 0; i--) weeks.push(weekStats(Math.min(0, weekOff + 3) - i));
-  const maxW = Math.max(30, ...weeks.map(x => x.minutes));
+  const wv = x => byMin ? x.minutes : x.count;
+  const maxW = Math.max(byMin ? 30 : 5, ...weeks.map(wv));
   const cols = weeks.map(x => {
     const off = Math.round((x.s - weekStart(new Date())) / (7 * DAY));
-    const segs = D.members.map(m => x.list.filter(c => c.member_id === m.id).reduce((a, c) => a + (c.minutes || 0), 0));
-    const other = x.minutes - segs.reduce((a, b) => a + b, 0);
+    const segs = D.members.map(m => { const l = x.list.filter(c => c.member_id === m.id); return byMin ? l.reduce((a, c) => a + (c.minutes || 0), 0) : l.length; });
+    const other = wv(x) - segs.reduce((a, b) => a + b, 0);
     const sel = off === weekOff;
-    const tip = `Week of ${fmtDate(x.s)}: ${x.count} chores, ${fmtMin(x.minutes)}` + D.members.map((m, i) => ` · ${m.name} ${fmtMin(segs[i])}`).join('');
+    const tip = `Week of ${fmtDate(x.s)}: ${x.count} chores, ${fmtMin(x.minutes)}` + D.members.map((m, i) => ` · ${m.name} ${byMin ? fmtMin(segs[i]) : plural(segs[i], 'chore')}`).join('');
     return `<button class="col" data-week="${off}" aria-pressed="${sel}" title="${esc(tip)}" aria-label="${esc(tip)}">
-      ${sel ? `<span class="v" style="bottom:calc(${x.minutes / maxW * 100}% + 4px)">${fmtMinShort(x.minutes)}</span>` : ''}
+      ${sel ? `<span class="v" style="bottom:calc(${wv(x) / maxW * 100}% + 4px)">${lab(wv(x))}</span>` : ''}
       ${other > 0 ? `<i style="height:${other / maxW * 100}%;background:var(--mute)"></i>` : ''}
       ${D.members.map((m, i) => segs[i] ? `<i style="height:${segs[i] / maxW * 100}%;background:${mColor(m.id)}"></i>` : '').reverse().join('')}
     </button>`;
@@ -448,18 +451,20 @@ function statsView() {
   <div class="wnav"><button class="ibtn" data-wk="-1" aria-label="Previous week">${I.left}</button>
     <h2>${title}<br><span class="muted" style="font-size:14px;font-weight:700">${fmtDate(w.s)} – ${fmtDate(end)}</span></h2>
     <button class="ibtn" data-wk="1" aria-label="Next week" ${weekOff >= 0 ? 'disabled style="opacity:.35"' : ''}>${I.right}</button></div>
+  <div class="seg" role="group" aria-label="Measure the report by">
+    <button data-metric="count" aria-pressed="${!byMin}">Chores done</button><button data-metric="min" aria-pressed="${byMin}">Minutes spent</button></div>
   <div class="hero">
-    <div><b>${w.count}</b><span>chores done</span><small>${prev.count} the week before</small></div>
-    <div><b>${fmtMinShort(w.minutes)}</b><span>time spent</span><small>${diff === 0 ? 'Same as the week before' : (diff > 0 ? fmtMin(diff) + ' more' : fmtMin(-diff) + ' less') + ' than the week before'}</small></div>
+    <div class="${byMin ? '' : 'on'}"><b>${w.count}</b><span>chores done</span><small>${prev.count} the week before</small></div>
+    <div class="${byMin ? 'on' : ''}"><b>${fmtMinShort(w.minutes)}</b><span>time spent</span><small>${diff === 0 ? 'Same as the week before' : (diff > 0 ? fmtMin(diff) + ' more' : fmtMin(-diff) + ' less') + ' than the week before'}</small></div>
   </div>
   <div class="card"><h3>Who did what</h3>
-    <div class="hb">${people.map(p => `<span class="nm"><span class="dot" style="background:${mColor(p.m.id)}"></span>${esc(p.m.name)}</span><span class="t"><i style="width:${p.min / maxP * 100}%;background:${mColor(p.m.id)}"></i></span><b>${plural(p.n, 'chore')} · ${fmtMinShort(p.min)}</b>`).join('')}</div>
+    <div class="hb">${people.map(p => `<span class="nm"><span class="dot" style="background:${mColor(p.m.id)}"></span>${esc(p.m.name)}</span><span class="t"><i style="width:${val(p) / maxP * 100}%;background:${mColor(p.m.id)}"></i></span><b>${plural(p.n, 'chore')} · ${fmtMinShort(p.min)}</b>`).join('')}</div>
   </div>
-  <div class="card"><h3>Minutes per week</h3>
+  <div class="card"><h3>${byMin ? 'Minutes' : 'Chores done'} per week</h3>
     <div class="legend">${D.members.map(m => `<span><span class="dot" style="background:${mColor(m.id)}"></span>${esc(m.name)}</span>`).join('')}</div>
     <div class="cols">${cols}</div><div class="xl">${xl}</div>
   </div>
-  ${rooms.length ? `<div class="card"><h3>By room</h3><div class="hb">${rooms.map(r => `<span class="nm">${esc(r.a.name)}</span><span class="t"><i style="width:${r.min / maxR * 100}%"></i></span><b>${r.n} · ${fmtMinShort(r.min)}</b>`).join('')}</div></div>` : ''}
+  ${rooms.length ? `<div class="card"><h3>By room</h3><div class="hb">${rooms.map(r => `<span class="nm">${esc(r.a.name)}</span><span class="t"><i style="width:${val(r) / maxR * 100}%"></i></span><b>${plural(r.n, 'chore')} · ${fmtMinShort(r.min)}</b>`).join('')}</div></div>` : ''}
   <div class="card"><h3>Done ${weekOff === 0 ? 'this week' : 'that week'}</h3>
     ${w.list.length ? `<ul class="log">${[...w.list].sort((a, b) => new Date(b.done_at) - new Date(a.done_at)).map(c => logRow(c, true)).join('')}</ul>` : '<p class="muted">Nothing logged yet.</p>'}
   </div>`;
@@ -817,6 +822,7 @@ document.addEventListener('click', e => {
   if (d.delc) { const c = D.completions.find(x => x.id === d.delc); remove('completions', d.delc); toast('Entry removed', () => save('completions', c)); return c && openTask(c.task_id); }
   if (d.area) { areaFilter = d.area; ls.set('nw-area', areaFilter); return render(); }
   if ('mine' in d) { mineOnly = !mineOnly; ls.set('nw-mine', mineOnly); return render(); }
+  if (d.metric) { ls.set('nw-metric', d.metric); return render(); }
   if (d.wk) { weekOff = Math.min(0, weekOff + +d.wk); return render(); }
   if (d.week !== undefined && b.classList.contains('col')) { weekOff = +d.week; return render(); }
   if (d.room) return enterRoom(d.room);
