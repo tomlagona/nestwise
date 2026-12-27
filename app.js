@@ -313,7 +313,7 @@ function todoView() {
   const now = new Date();
   let list = D.tasks.map(t => ({ t, s: status(t, now) }));
   if (areaFilter !== 'all') list = list.filter(x => x.t.area_id === areaFilter);
-  if (mineOnly) list = list.filter(x => !x.t.assignee || x.t.assignee === me);
+  if (mineOnly) list = list.filter(x => x.t.assignee === me); // only chores assigned to me, not "anyone"
   const act = list.filter(x => x.s.kind === 'active');
   const now_ = act.filter(x => x.s.days <= 0).sort((a, b) => a.s.days - b.s.days || b.s.p - a.s.p);
   const soon = act.filter(x => x.s.days > 0).sort((a, b) => a.s.days - b.s.days || b.s.p - a.s.p);
@@ -324,6 +324,7 @@ function todoView() {
     <button class="chip" data-area="all" aria-pressed="${areaFilter === 'all'}">All rooms</button>
     ${D.areas.map(a => `<button class="chip" data-area="${esc(a.id)}" aria-pressed="${areaFilter === a.id}">${esc(a.name)}</button>`).join('')}
   </div>`;
+  if (mineOnly && !list.length) return banner + chips + `<p class="muted">No chores are assigned to you${areaFilter !== 'all' ? ' in this room' : ''}. To take one on, open it, tap Edit and set <b>Whose job</b> to yourself.</p>`;
   const restHtml = rest.length ? `<details class="rest"><summary>Resting & snoozed · ${rest.length}</summary><ul class="tasks">${rest.map(x => taskRow(x.t, x.s)).join('')}</ul></details>` : '';
   if (ls.get('nw-layout', 'urgency') === 'day') {
     // calendar-style: one group per due day; overdue chores sit under today
