@@ -67,6 +67,7 @@ const I = {
   timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M10 2.5h4M18.5 6l1.5-1.5"/></svg>',
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  snooze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>'
 };
 const LOGO = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#fff" fill-opacity=".18"/><path d="M14 31 32 16l18 15v17a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#fff"/><path d="M24 36.5l6 6 11-12" fill="none" stroke="#0f8a7e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M48 9l1.6 4.4L54 15l-4.4 1.6L48 21l-1.6-4.4L42 15l4.4-1.6z" fill="#ffd166"/></svg>`;
@@ -500,10 +501,10 @@ function openTask(id) {
     <div style="margin-top:14px">${barHtml(s)}<div class="duet ${s.kind === 'active' && s.days < 0 ? 'over' : ''}" style="margin-top:6px">${dueText(s)}${s.last ? ` · last ${s.last.skipped ? 'skipped' : 'done'} ${fmtWhen(new Date(s.last.done_at)).replace(/^(Today|Yesterday)/, w => w.toLowerCase())} by ${esc(mName(s.last.member_id))}` : ' · never logged'}</div></div>
     <div class="acts">
       <button class="btn pri" data-done="${esc(t.id)}">${I.check} Done</button>
-      <button class="btn" data-start="${esc(t.id)}">${I.timer} Start timer</button>
+      ${s.kind === 'snoozed' || (t.snooze_until && s.kind === 'season') ? `<button class="btn" data-wake="${esc(t.id)}">${I.snooze} Unsnooze</button>` : `<button class="btn" data-snooze="${esc(t.id)}">${I.snooze} Snooze…</button>`}
       <button class="btn sm" data-donemore="${esc(t.id)}">Done, with details</button>
       <button class="btn sm" data-skip="${esc(t.id)}">Skip this time</button>
-      ${s.kind === 'snoozed' || (t.snooze_until && s.kind === 'season') ? `<button class="btn sm" data-wake="${esc(t.id)}">Unsnooze</button>` : `<button class="btn sm" data-snooze="${esc(t.id)}">Snooze…</button>`}
+      <button class="btn sm" data-start="${esc(t.id)}">${I.timer} Start timer</button>
       <button class="btn sm" data-edit="${esc(t.id)}">${I.edit} Edit</button>
     </div>
     <div class="stats3">
