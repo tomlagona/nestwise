@@ -8,6 +8,7 @@ skip or snooze chores, and see a weekly report.
 
 1. Sign up at supabase.com → **New project** (name: nestwise, pick the nearest region).
 2. **SQL Editor → New query**: paste all of `supabase/schema.sql`, click **Run**.
+   (`schema.sql` already includes vacation mode. A project set up before vacation mode needs `supabase/vacations.sql` run once.)
 3. **Authentication → Sign In / Providers**: turn **off** "Allow new users to sign up".
 4. **Authentication → Users → Add user → Create new user**: add an account (email + password) for
    each of you. Tick "Auto confirm user".

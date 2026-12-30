@@ -68,6 +68,7 @@ const I = {
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
   snooze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>'
 };
 const LOGO = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#fff" fill-opacity=".18"/><path d="M14 31 32 16l18 15v17a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#fff"/><path d="M24 36.5l6 6 11-12" fill="none" stroke="#0f8a7e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M48 9l1.6 4.4L54 15l-4.4 1.6L48 21l-1.6-4.4L42 15l4.4-1.6z" fill="#ffd166"/></svg>`;
@@ -117,6 +118,7 @@ function demoSeed() {
 function demoBackend() {
   let data = ls.get('nw-demo', null);
   if (!data) { data = demoSeed(); ls.set('nw-demo', data); }
+  data.vacations ||= [];
   const save = () => ls.set('nw-demo', data);
   return {
     mode: 'demo',
@@ -131,7 +133,7 @@ function demoBackend() {
       save();
     },
     reset() { data = demoSeed(); save(); },
-    clear() { data = { members: data.members, areas: [], tasks: [], completions: [] }; save(); },
+    clear() { data = { members: data.members, areas: [], tasks: [], completions: [], vacations: [] }; save(); },
     subscribe() {}
   };
 }
@@ -151,8 +153,9 @@ function cloudBackend(url, key) {
   return {
     mode: 'cloud', sb,
     async load() {
-      const [members, areas, tasks, completions] = await Promise.all([all('members', 'joined_at'), all('areas', 'sort'), all('tasks', 'created_at'), all('completions', 'done_at')]);
-      return { members, areas, tasks, completions };
+      const [members, areas, tasks, completions, vacations] = await Promise.all([all('members', 'joined_at'), all('areas', 'sort'), all('tasks', 'created_at'), all('completions', 'done_at'),
+        all('vacations', 'start_on').catch(() => [])]); // table is optional until its setup SQL has been run
+      return { members, areas, tasks, completions, vacations };
     },
     async put(t, row) { const { error } = await sb.from(t).upsert(row); if (error) throw error; },
     async putMany(t, rows) { const { error } = await sb.from(t).upsert(rows); if (error) throw error; },
@@ -180,6 +183,7 @@ let timer = ls.get('nw-timer', null); // {taskId,start,acc,running}
 let tick = null;
 
 function index() {
+  D.vacations ||= [];
   byTask = new Map();
   for (const c of D.completions) { if (!byTask.has(c.task_id)) byTask.set(c.task_id, []); byTask.get(c.task_id).push(c); }
   for (const l of byTask.values()) l.sort((a, b) => new Date(b.done_at) - new Date(a.done_at));
@@ -235,15 +239,28 @@ function seasonInfo(months, now) {
   for (let i = 0; i < 11; i++) { const p = new Date(d.getFullYear(), d.getMonth() - 1, 1); if (!months.includes(p.getMonth() + 1)) break; d = p; }
   return { on: true, start: d };
 }
+/* Vacations stop the clock: a chore not done since a vacation began has its due date pushed back by the
+   vacation's length, so after the trip it picks up where it left off. A chore only ever has one next due
+   date, so repeats that fell during the trip never pile up. */
+const vacDays = v => Math.round((parseYmd(v.back_on) - parseYmd(v.start_on)) / DAY) + 1;
+function vacShift(lastAt, now = new Date()) {
+  const l = sod(lastAt), today = sod(now);
+  let n = 0;
+  for (const v of D.vacations || []) { const st = parseYmd(v.start_on); if (l < st && st <= today) n += Math.max(0, vacDays(v)); }
+  return n;
+}
+const vacationNow = (now = new Date()) => { const d = ymd(now); return (D.vacations || []).find(v => v.start_on <= d && d <= v.back_on) || null; };
+const lastAtOf = t => { const last = (byTask.get(t.id) || [])[0]; return last ? new Date(last.done_at) : (t.start_on ? parseYmd(t.start_on) : new Date(t.created_at)); };
 function status(t, now = new Date()) {
   const last = (byTask.get(t.id) || [])[0] || null;
-  const lastAt = last ? new Date(last.done_at) : (t.start_on ? parseYmd(t.start_on) : new Date(t.created_at));
+  const lastAt = lastAtOf(t);
   const s = seasonInfo(t.months, now);
   if (!s.on) return { kind: 'season', until: s.next, last };
   const sn = t.snooze_until ? parseYmd(t.snooze_until) : null;
   if (sn && sn > sod(now)) return { kind: 'snoozed', until: sn, last };
   let due = addInt(lastAt, t.every, t.unit);
   if (t.due_on) due = parseYmd(t.due_on); // a due date set by hand wins until the chore is next logged
+  const vs = vacShift(lastAt, now); if (vs) due = addInt(due, vs, 'day');
   if (s.start && s.start > due) due = s.start;
   if (sn && sn > due) due = sn;
   const start = addInt(due, t.every, t.unit, -1);
@@ -308,8 +325,14 @@ function taskRow(t, s, inRoom) {
     ${s.kind === 'active' ? `<button class="check" data-quick="${esc(t.id)}" aria-label="${esc(t.name)}: tap for options, double-tap to mark done"><span>${I.check}</span></button>` : ''}
   </li>`;
 }
+function vacBanner() {
+  const v = vacationNow(); if (!v) return '';
+  const back = parseYmd(v.back_on);
+  return `<div class="banner vac">${I.sun}<span><b>On vacation until ${esc(fmtDay(back))}.</b> Chores are paused and pick up where they left off the next day.</span><button class="btn sm" data-vac>Change</button></div>`;
+}
+const fmtDay = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 function todoView() {
-  let banner = B.mode === 'demo' ? `<div class="banner">Demo mode with sample chores. Data stays on this phone until you connect your shared database. <button class="btn sm" id="b-connect">Connect</button></div>` : '';
+  let banner = vacBanner() + (B.mode === 'demo' ? `<div class="banner">Demo mode with sample chores. Data stays on this phone until you connect your shared database. <button class="btn sm" id="b-connect">Connect</button></div>` : '');
   if (!D.tasks.length) return banner + emptyState();
   const now = new Date();
   let list = D.tasks.map(t => ({ t, s: status(t, now) }));
@@ -356,9 +379,9 @@ function emptyState() {
 }
 function roomsView() {
   if (!D.areas.length) return emptyState();
-  if (ls.get('nw-rooms', 'grid') === 'list') return roomsList();
+  if (ls.get('nw-rooms', 'grid') === 'list') return vacBanner() + roomsList();
   if (roomOpen && !area(roomOpen)) roomOpen = null;
-  return roomOpen ? roomScreen(area(roomOpen)) : roomsGrid();
+  return vacBanner() + (roomOpen ? roomScreen(area(roomOpen)) : roomsGrid());
 }
 function roomStats(a, now) {
   const all = D.tasks.filter(t => t.area_id === a.id).map(t => ({ t, s: status(t, now) }));
@@ -633,7 +656,7 @@ function openEdit(id, areaId) {
       est_min: v('#t-est') === '' ? null : Math.round(+v('#t-est')),
       assignee: v('#t-who') || null, notes: v('#t-notes').trim() || null
     };
-    if (id) { const nd = v('#t-due'); if (nd && nd !== dueVal) { row.due_on = nd; row.snooze_until = null; } }
+    if (id) { const nd = v('#t-due'); if (nd && nd !== dueVal) { row.due_on = ymd(addInt(parseYmd(nd), -vacShift(lastAtOf(t)), 'day')); row.snooze_until = null; } }
     if (!id) Object.assign(row, { snooze_until: null, start_on: v('#t-start') || ymd(new Date()), created_at: new Date().toISOString() });
     close();
     await save('tasks', row);
@@ -669,6 +692,35 @@ function openArea(id) {
   });
 }
 
+function openVacation() {
+  const v = vacationNow(), today = new Date();
+  const pick = v ? v.back_on : ymd(addInt(today, 7, 'day'));
+  open(`${head(`${I.sun} Vacation mode`)}
+    ${v ? `<p class="sub">You've been away since ${esc(fmtDay(parseYmd(v.start_on)))}. Every chore is paused, and reminders are off.</p>`
+        : `<p class="sub">Every chore pauses from today. The day after you're back, each one picks up where it left off: something due in 3 days is due 3 days after you return. Chores that would have come up more than once while you're away still only show once. Reminders stay off while you're away.</p>`}
+    <label class="f"><span>We're back on</span><input type="date" id="v-back" value="${esc(pick)}" min="${ymd(today)}"></label>
+    <p class="note" id="v-note"></p>
+    <div class="acts">
+      <button class="btn pri full" id="v-save">${v ? 'Save new date' : 'Start vacation'}</button>
+      ${v ? '<button class="btn full" id="v-end">We\'re back. End vacation now</button>' : ''}
+    </div>`);
+  const note = () => { const b = sheet.querySelector('#v-back').value; sheet.querySelector('#v-note').textContent = b ? `Chores pick up again on ${fmtDay(addInt(parseYmd(b), 1, 'day'))}.` : ''; };
+  sheet.querySelector('#v-back').addEventListener('input', note); note();
+  sheet.querySelector('#v-save').addEventListener('click', async () => {
+    const b = sheet.querySelector('#v-back').value;
+    if (!b || b < ymd(today)) return toast('Pick the day you get back');
+    close();
+    if (v) { await save('vacations', { id: v.id, back_on: b }); toast(`Vacation now ends ${fmtDay(parseYmd(b))}`); }
+    else { await save('vacations', { id: uid(), start_on: ymd(today), back_on: b, created_by: me, created_at: new Date().toISOString() }); toast(`Enjoy the trip! Chores are paused until ${fmtDay(parseYmd(b))}`); }
+  });
+  sheet.querySelector('#v-end')?.addEventListener('click', async () => {
+    close();
+    // started today: nothing was paused yet, so drop it; otherwise the pause covers up to yesterday
+    if (v.start_on >= ymd(today)) await remove('vacations', v.id);
+    else await save('vacations', { id: v.id, back_on: ymd(addInt(today, -1, 'day')) });
+    toast('Welcome back! Chores are running again');
+  });
+}
 function openSettings() {
   const meM = member(me);
   open(`${head('Settings')}
@@ -682,6 +734,9 @@ function openSettings() {
     <label class="f"><span>Time</span><input type="time" id="n-time" value="${esc(meM?.notify_time || '08:00')}"></label>
     <div class="acts"><button class="btn pri full" id="n-save">Save reminder</button><button class="btn sm full" id="n-test">Send a test notification</button></div>
     <p class="note" id="n-status" role="status"></p>`}
+    <div class="big">Vacation</div>
+    ${(() => { const v = vacationNow(); return v ? `<p class="sub">On vacation until ${esc(fmtDay(parseYmd(v.back_on)))}. Chores and reminders are paused.</p><div class="acts"><button class="btn full" data-vac>${I.sun} Change or end vacation</button></div>`
+      : `<p class="sub">Going away? Pause every chore until you're back. This applies to everyone in the household.</p><div class="acts"><button class="btn full" data-vac>${I.sun} Start vacation mode</button></div>`; })()}
     <div class="big">On this phone</div>
     <div class="radios"><span class="sub">To do list</span>${[['urgency', 'By urgency (needs doing, then coming up)'], ['day', 'By day, like a calendar']].map(([v, l]) => `<label class="rad"><input type="radio" name="glayout" value="${v}" ${ls.get('nw-layout', 'urgency') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
     <div class="radios"><span class="sub">Rooms tab</span>${[['grid', 'Room tiles (tap a room to open it)'], ['list', 'One long list (tap a heading to collapse it)']].map(([v, l]) => `<label class="rad"><input type="radio" name="grooms" value="${v}" ${ls.get('nw-rooms', 'grid') === v ? 'checked' : ''}>${l}</label>`).join('')}</div>
@@ -824,6 +879,7 @@ document.addEventListener('click', e => {
   if (d.delc) { const c = D.completions.find(x => x.id === d.delc); remove('completions', d.delc); toast('Entry removed', () => save('completions', c)); return c && openTask(c.task_id); }
   if (d.area) { areaFilter = d.area; ls.set('nw-area', areaFilter); return render(); }
   if ('mine' in d) { mineOnly = !mineOnly; ls.set('nw-mine', mineOnly); return render(); }
+  if ('vac' in d) return openVacation();
   if (d.metric) { ls.set('nw-metric', d.metric); return render(); }
   if (d.wk) { weekOff = Math.min(0, weekOff + +d.wk); return render(); }
   if (d.week !== undefined && b.classList.contains('col')) { weekOff = +d.week; return render(); }

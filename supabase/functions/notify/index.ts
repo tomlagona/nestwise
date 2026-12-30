@@ -31,8 +31,16 @@ function seasonStart(months, now) {
   for (let i = 0; i < 11; i++) { const p = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)); if (!months.includes(p.getUTCMonth() + 1)) break; d = p; }
   return { on: true, start: d };
 }
+// Vacations stop the clock for chores not done since the vacation began (same rule as the app).
+const vacDays = v => Math.round((parseYmd(v.back_on) - parseYmd(v.start_on)) / DAY) + 1;
+function vacShift(lastAt, now, vacations) {
+  let n = 0;
+  for (const v of vacations || []) { const st = parseYmd(v.start_on); if (sod(lastAt) < st && st <= sod(now)) n += Math.max(0, vacDays(v)); }
+  return n;
+}
+export function onVacation(member, nowUtc, vacations) { const d = localDate(member, nowUtc); return (vacations || []).find(v => v.start_on <= d && d <= v.back_on) || null; }
 // Days until due (negative = overdue), or null when resting/snoozed.
-export function daysUntilDue(t, lastDoneAt, now, tz) {
+export function daysUntilDue(t, lastDoneAt, now, tz, vacations = []) {
   const s = seasonStart(t.months, now);
   if (!s.on) return null;
   const sn = t.snooze_until ? parseYmd(t.snooze_until) : null;
@@ -40,16 +48,17 @@ export function daysUntilDue(t, lastDoneAt, now, tz) {
   const lastAt = lastDoneAt ? wall(new Date(lastDoneAt), tz) : t.start_on ? parseYmd(t.start_on) : wall(new Date(t.created_at), tz);
   let due = addInt(lastAt, t.every, t.unit);
   if (t.due_on) due = parseYmd(t.due_on);
+  const vs = vacShift(lastAt, now, vacations); if (vs) due = addInt(due, vs, 'day');
   if (s.start && s.start > due) due = s.start;
   if (sn && sn > due) due = sn;
   return Math.round((sod(due) - sod(now)) / DAY);
 }
 // Names of chores due today or overdue for this person, most overdue first.
-export function dueFor(member, tasks, lastByTask, nowUtc, mode = member.notify_mode) {
+export function dueFor(member, tasks, lastByTask, nowUtc, mode = member.notify_mode, vacations = []) {
   const tz = member.tz || 'UTC', now = wall(nowUtc, tz);
   return tasks
     .filter(t => mode === 'all' || t.assignee === member.id)
-    .map(t => ({ t, d: daysUntilDue(t, lastByTask.get(t.id), now, tz) }))
+    .map(t => ({ t, d: daysUntilDue(t, lastByTask.get(t.id), now, tz, vacations) }))
     .filter(x => x.d !== null && x.d <= 0)
     .sort((a, b) => a.d - b.d)
     .map(x => x.t.name);
@@ -106,12 +115,16 @@ if (typeof Deno !== 'undefined') Deno.serve(async req => {
   const { data: comps } = await db.from('completions').select('task_id,done_at').order('done_at', { ascending: false }).limit(10000);
   const lastByTask = new Map();
   for (const c of comps || []) if (!lastByTask.has(c.task_id)) lastByTask.set(c.task_id, c.done_at);
+  const { data: vacations } = await db.from('vacations').select('*'); // null if the table isn't set up yet
 
   let sent = 0;
   for (const m of targets) {
     const mode = testUser && m.notify_mode === 'off' ? 'all' : m.notify_mode;
-    let msg = message(dueFor(m, tasks || [], lastByTask, now, mode));
-    if (testUser) msg = msg ? { title: 'Test · ' + msg.title, body: msg.body } : { title: 'Notifications are working', body: 'Nothing is due right now.' };
+    const away = onVacation(m, now, vacations);
+    if (away && !testUser) continue; // no reminders while the household is away
+    let msg = message(dueFor(m, tasks || [], lastByTask, now, mode, vacations || []));
+    if (testUser && away) msg = { title: 'Notifications are working', body: `On vacation until ${away.back_on}, so daily reminders are paused.` };
+    else if (testUser) msg = msg ? { title: 'Test · ' + msg.title, body: msg.body } : { title: 'Notifications are working', body: 'Nothing is due right now.' };
     if (!testUser) await db.from('members').update({ last_notified_on: localDate(m, now) }).eq('id', m.id);
     if (!msg) continue;
     const { data: subs } = await db.from('push_subs').select('*').eq('member_id', m.id);

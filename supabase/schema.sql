@@ -39,6 +39,14 @@ create table if not exists completions (
 );
 create index if not exists completions_task_idx on completions (task_id, done_at desc);
 
+create table if not exists vacations (
+  id uuid primary key default gen_random_uuid(),
+  start_on date not null,
+  back_on date not null,              -- last day away; chores resume the day after
+  created_by uuid references members on delete set null,
+  created_at timestamptz not null default now()
+);
+
 -- Newer Supabase projects don't grant table access automatically.
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -53,6 +61,7 @@ alter table members enable row level security;
 alter table areas enable row level security;
 alter table tasks enable row level security;
 alter table completions enable row level security;
+alter table vacations enable row level security;
 
 create policy "household read members" on members for select to authenticated using (true);
 create policy "own member row insert" on members for insert to authenticated with check (id = auth.uid());
@@ -61,6 +70,7 @@ create policy "own member row update" on members for update to authenticated usi
 create policy "household areas" on areas for all to authenticated using (true) with check (true);
 create policy "household tasks" on tasks for all to authenticated using (true) with check (true);
 create policy "household completions" on completions for all to authenticated using (true) with check (true);
+create policy "household vacations" on vacations for all to authenticated using (true) with check (true);
 
 -- Live sync between phones
-alter publication supabase_realtime add table members, areas, tasks, completions;
+alter publication supabase_realtime add table members, areas, tasks, completions, vacations;
