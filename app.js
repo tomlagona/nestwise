@@ -243,10 +243,12 @@ function seasonInfo(months, now) {
    vacation's length, so after the trip it picks up where it left off. A chore only ever has one next due
    date, so repeats that fell during the trip never pile up. */
 const vacDays = v => Math.round((parseYmd(v.back_on) - parseYmd(v.start_on)) / DAY) + 1;
+// The pause begins when vacation mode was switched on (chores ticked off earlier that day are paused too).
+const vacFrom = v => { const c = v.created_at ? new Date(v.created_at) : null; return c && ymd(c) === v.start_on ? c : parseYmd(v.start_on); };
 function vacShift(lastAt, now = new Date()) {
-  const l = sod(lastAt), today = sod(now);
+  const today = sod(now);
   let n = 0;
-  for (const v of D.vacations || []) { const st = parseYmd(v.start_on); if (l < st && st <= today) n += Math.max(0, vacDays(v)); }
+  for (const v of D.vacations || []) { if (lastAt < vacFrom(v) && parseYmd(v.start_on) <= today) n += Math.max(0, vacDays(v)); }
   return n;
 }
 const vacationNow = (now = new Date()) => { const d = ymd(now); return (D.vacations || []).find(v => v.start_on <= d && d <= v.back_on) || null; };

@@ -33,9 +33,11 @@ function seasonStart(months, now) {
 }
 // Vacations stop the clock for chores not done since the vacation began (same rule as the app).
 const vacDays = v => Math.round((parseYmd(v.back_on) - parseYmd(v.start_on)) / DAY) + 1;
-function vacShift(lastAt, now, vacations) {
+// The pause begins when vacation mode was switched on (chores ticked off earlier that day are paused too).
+function vacFrom(v, tz) { if (v.created_at) { const c = wall(new Date(v.created_at), tz); if (ymd(c) === v.start_on) return c; } return parseYmd(v.start_on); }
+function vacShift(lastAt, now, vacations, tz) {
   let n = 0;
-  for (const v of vacations || []) { const st = parseYmd(v.start_on); if (sod(lastAt) < st && st <= sod(now)) n += Math.max(0, vacDays(v)); }
+  for (const v of vacations || []) { if (lastAt < vacFrom(v, tz) && parseYmd(v.start_on) <= sod(now)) n += Math.max(0, vacDays(v)); }
   return n;
 }
 export function onVacation(member, nowUtc, vacations) { const d = localDate(member, nowUtc); return (vacations || []).find(v => v.start_on <= d && d <= v.back_on) || null; }
@@ -48,7 +50,7 @@ export function daysUntilDue(t, lastDoneAt, now, tz, vacations = []) {
   const lastAt = lastDoneAt ? wall(new Date(lastDoneAt), tz) : t.start_on ? parseYmd(t.start_on) : wall(new Date(t.created_at), tz);
   let due = addInt(lastAt, t.every, t.unit);
   if (t.due_on) due = parseYmd(t.due_on);
-  const vs = vacShift(lastAt, now, vacations); if (vs) due = addInt(due, vs, 'day');
+  const vs = vacShift(lastAt, now, vacations, tz); if (vs) due = addInt(due, vs, 'day');
   if (s.start && s.start > due) due = s.start;
   if (sn && sn > due) due = sn;
   return Math.round((sod(due) - sod(now)) / DAY);
